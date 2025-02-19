@@ -47,16 +47,16 @@ Run the frontend locally with `bun run dev` and open [http://localhost:3000](htt
 
 ## Architecture
 
-```
-┌───────────────────────────────┐         ┌───────────────────────────────┐
-│        Vercel (Frontend)       │         │        AWS (Backend)           │
-│                               │         │                               │
-│   Next.js 15 · shadcn/ui     │──POST──▶│  Lambda Function URL          │
-│   Inter font · Zinc theme     │◀──NDJSON│  Go · AWS SDK · SES          │
-└───────────────────────────────┘ stream  └───────────────────────────────┘
-                                                          │
-                                                          ▼
-                                               Amazon SES → Recipients
+```mermaid
+flowchart LR
+    frontend["Vercel frontend<br/>Next.js 15 · shadcn/ui<br/>Inter font · Zinc theme"]
+    backend["AWS Lambda Function URL<br/>Go · AWS SDK"]
+    ses["Amazon SES"]
+    recipients["Recipients"]
+    frontend -->|HTTPS POST| backend
+    backend -->|NDJSON stream| frontend
+    backend -->|Send email| ses
+    ses --> recipients
 ```
 
 The backend is a **Go AWS Lambda function** with streaming response support — it sends emails one-by-one and streams a JSON log entry per recipient back to the frontend. The frontend is a **Next.js app** deployed on Vercel that reads the stream with the Fetch API.

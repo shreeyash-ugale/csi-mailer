@@ -13,36 +13,22 @@ CSI Mailer is a monorepo bulk email sending service. The system is split into tw
 
 ## System Diagram
 
-```
-┌─────────────────────────────────────────────────────┐
-│                   User (Browser)                     │
-└───────────────────────┬─────────────────────────────┘
-                        │ HTTPS POST
-                        ▼
-┌─────────────────────────────────────────────────────┐
-│              Vercel — Next.js Frontend               │
-│                                                      │
-│  ┌─────────────────────────────────────────────┐    │
-│  │  EmailForm  →  streamEmails()  →  LogStream  │    │
-│  └─────────────────────────────────────────────┘    │
-└───────────────────────┬─────────────────────────────┘
-                        │ Streaming HTTPS POST
-                        │ (fetch ReadableStream)
-                        ▼
-┌─────────────────────────────────────────────────────┐
-│          AWS Lambda Function URL (streaming)         │
-│                                                      │
-│  ┌─────────────────────────────────────────────┐    │
-│  │  handler()  →  SendEmailWithLogs()           │    │
-│  │  Writes NDJSON log entries to io.PipeWriter  │    │
-│  └─────────────────────────────────────────────┘    │
-└───────────────────────┬─────────────────────────────┘
-                        │ SMTP via AWS SDK
-                        ▼
-┌─────────────────────────────────────────────────────┐
-│                   Amazon SES                         │
-│            Sends one email per recipient             │
-└─────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    user["User in browser"]
+    subgraph frontend["Vercel — Next.js frontend"]
+        form["EmailForm"] --> client["streamEmails()"]
+        client --> logs["LogStream"]
+    end
+    subgraph backend["AWS Lambda Function URL"]
+        handler["handler()"] --> send["SendEmailWithLogs()"]
+        send --> pipe["NDJSON entries via io.PipeWriter"]
+    end
+    ses["Amazon SES"]
+    user --> form
+    client -->|HTTPS POST| handler
+    pipe -->|NDJSON response via ReadableStream| client
+    send -->|AWS SDK: one email per recipient| ses
 ```
 
 ---
@@ -69,21 +55,21 @@ Built with Next.js 15 App Router and shadcn/ui (Zinc theme).
 
 ### Component Tree
 
-```
-page.tsx
-├── Header
-└── EmailForm
-    ├── Card (AWS Credentials)
-    │   ├── Input (Access Key)
-    │   ├── Input (Secret Key, password toggle)
-    │   ├── Select (Region)
-    │   └── Input (Sender Email)
-    ├── Card (Email Content)
-    │   ├── Input (Subject)
-    │   ├── RecipientsInput (tag-based multi-email)
-    │   ├── Textarea (HTML Body)
-    │   └── Textarea (Text Body, optional)
-    └── LogStream (NDJSON stream viewer)
+```mermaid
+flowchart TD
+    page["page.tsx"] --> header["Header"]
+    page --> form["EmailForm"]
+    form --> credentials["Card: AWS Credentials"]
+    credentials --> access["Input: Access Key"]
+    credentials --> secret["Input: Secret Key with password toggle"]
+    credentials --> region["Select: Region"]
+    credentials --> sender["Input: Sender Email"]
+    form --> content["Card: Email Content"]
+    content --> subject["Input: Subject"]
+    content --> recipients["RecipientsInput: tag-based multi-email"]
+    content --> html["Textarea: HTML Body"]
+    content --> text["Textarea: Text Body, optional"]
+    form --> logs["LogStream: NDJSON stream viewer"]
 ```
 
 ### Key Files
@@ -105,11 +91,17 @@ A Go binary compiled for `linux/arm64` and deployed as an AWS Lambda function.
 
 ### Request Flow
 
-1. Lambda receives `APIGatewayProxyRequest`
-2. Body is unmarshalled into `models.RequestBody`
-3. If `stream: true` → `SendEmailWithLogs()` — iterates recipients individually, writing a `LogEntry` NDJSON line after each send
-4. If `stream: false` → `SendEmail()` — sends all recipients in one SES call (batch)
-5. Response body is a `LambdaFunctionURLStreamingResponse` backed by an `io.Pipe`
+```mermaid
+flowchart TD
+    request["Lambda receives APIGatewayProxyRequest"] --> parse["Unmarshal body into models.RequestBody"]
+    parse --> valid{"Valid body?"}
+    valid -->|No| error["Return streamed error log"]
+    valid -->|Yes| streaming{"stream enabled?"}
+    streaming -->|Yes| individual["SendEmailWithLogs(): send to each recipient and write NDJSON logs"]
+    streaming -->|No| batch["SendEmail(): send all recipients in one SES call"]
+    individual --> response["Return LambdaFunctionURLStreamingResponse backed by io.Pipe"]
+    batch --> response
+```
 
 ### Key Models
 
